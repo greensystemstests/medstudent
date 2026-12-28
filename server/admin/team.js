@@ -241,8 +241,8 @@ export function mountTeam(router, { db, deliverAdminInvite, log }) {
     "/audit",
     superOnly,
     safe(async (req, res) => {
-      const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
-      const before = Number(req.query.before) || null;
+      const limit = Math.min(200, Math.max(1, Math.trunc(Number(req.query.limit)) || 100));
+      const before = Number.isSafeInteger(Number(req.query.before)) ? Number(req.query.before) || null : null;
       const { rows } = await db.query(
         `SELECT id, admin_email, action, subject, detail, ip, created_at FROM admin_audit
          WHERE ($1::bigint IS NULL OR id < $1) ORDER BY id DESC LIMIT $2`,

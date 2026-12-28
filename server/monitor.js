@@ -6,6 +6,8 @@ import crypto from "node:crypto";
 export const CLIENT_KINDS = ["js_error", "unhandled_rejection", "render_error", "api_error", "payment_form", "validation"];
 export const RETENTION_DAYS = 30;
 const MAX_PER_MINUTE_PER_PROBLEM = 20;
+/** Anyone can report a browser problem, so varied junk must not be able to fill the table either. */
+const MAX_PER_MINUTE_PER_SOURCE = 200;
 
 const clip = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n) : "");
 const redact = (s) => s.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]");
@@ -42,21 +44,23 @@ export function createMonitor(db, log = () => {}) {
         const message = redact(clip(event.message, 300));
         if (!message) return false;
         const kind = clip(event.kind, 40);
+        const source = event.source === "client" ? "client" : "server";
         const route = event.route ? routeOf(event.route) : null;
         const page = event.page ? routeOf(event.page) : null;
         const fingerprint = fingerprintOf(kind, message, route || page || "");
         // A flood of one identical problem is counted, not stored without limit.
         const recent = await db.query(
-          "SELECT count(*)::int AS n FROM error_events WHERE fingerprint = $1 AND created_at > now() - interval '1 minute'",
-          [fingerprint],
+          `SELECT count(*) FILTER (WHERE fingerprint = $1)::int AS same, count(*) FILTER (WHERE source = $2)::int AS total
+           FROM error_events WHERE created_at > now() - interval '1 minute'`,
+          [fingerprint, source],
         );
-        if (recent.rows[0].n >= MAX_PER_MINUTE_PER_PROBLEM) return false;
+        if (recent.rows[0].same >= MAX_PER_MINUTE_PER_PROBLEM || recent.rows[0].total >= MAX_PER_MINUTE_PER_SOURCE) return false;
         const step = Number.isInteger(event.step) && event.step >= 1 && event.step <= 8 ? event.step : null;
         const status = Number.isInteger(event.status) && event.status >= 0 && event.status < 1000 ? event.status : null;
         await db.query(
           `INSERT INTO error_events (source, kind, fingerprint, message, route, page, status, step, user_id)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [event.source === "client" ? "client" : "server", kind, fingerprint, message, route, page, status, step, event.userId || null],
+          [source, kind, fingerprint, message, route, page, status, step, event.userId || null],
         );
         if (++recorded % 50 === 0) await this.cleanup();
         return true;

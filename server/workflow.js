@@ -19,6 +19,10 @@ export const safe = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 export const httpError = (status, message) =>
   Object.assign(new Error(message), { status });
+/** Far more than anyone needs; stops one account filling the database. */
+export const MAX_APPLICATIONS = 50;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const applicationIdValid = (id) =>
   typeof id === "string" && /^app-[A-Za-z0-9-]{8,60}$/.test(id);
 export const sessionAuth = (db) =>
@@ -73,7 +77,7 @@ export async function saveDraft(db, user, id, input) {
   const form = cleanForm(input.form);
   if (form.email !== user.email)
     throw httpError(400, "Use the email address you signed in with.");
-  const step = Math.min(8, Math.max(1, Number(input.currentStep) || 1));
+  const step = Math.min(8, Math.max(1, Math.trunc(Number(input.currentStep)) || 1));
   return transaction(db, async (c) => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       "application:" + id,
@@ -101,6 +105,15 @@ export async function saveDraft(db, user, id, input) {
       );
       return describeApplication(result.rows[0]);
     }
+    const owned = await c.query(
+      "SELECT count(*)::int AS n FROM applications WHERE user_id=$1",
+      [user.id],
+    );
+    if (owned.rows[0].n >= MAX_APPLICATIONS)
+      throw httpError(
+        409,
+        "You have reached the maximum number of saved applications. Please continue one of your existing drafts.",
+      );
     const result = await c.query(
       "INSERT INTO applications(id,user_id,form,current_step) VALUES($1,$2,$3,$4) RETURNING *",
       [id, user.id, form, step],
@@ -523,6 +536,8 @@ export function mountWorkflow(
     auth,
     staff,
     safe(async (req, res) => {
+      if (!UUID_RE.test(req.params.id))
+        throw httpError(404, "Document not found.");
       const status = req.body.status,
         note =
           typeof req.body.note === "string"
@@ -566,6 +581,8 @@ export function mountWorkflow(
     auth,
     staff,
     safe(async (req, res) => {
+      if (!UUID_RE.test(req.params.id))
+        throw httpError(404, "Document not found.");
       const { rows } = await db.query(
         "SELECT user_id FROM documents WHERE id=$1",
         [req.params.id],

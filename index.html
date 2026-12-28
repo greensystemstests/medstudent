@@ -23,6 +23,13 @@
       }
     </script>
     <script>
+      // Pages where people sign in or handle personal data must not be shown inside another website.
+      if (window.top !== window.self && /^\/(admin|account|apply|review)(\/|$)/.test(location.pathname)) {
+        document.documentElement.style.display = "none";
+        try { window.top.location = location.href; } catch (e) {}
+      }
+    </script>
+    <script>
       (function() {
         try {
           var originalDefineProperty = Object.defineProperty;

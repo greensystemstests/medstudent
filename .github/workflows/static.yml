@@ -13,11 +13,9 @@ on:
     branches: ["claude/intelligent-curie-jsa86h"]
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# The build runs third-party packages, so it only gets to read. Publishing rights are on the deploy job alone.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
 # However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
@@ -27,6 +25,9 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
+      pages: read
     runs-on: ubuntu-latest
     # Real Postgres for the account/document API tests (server/accounts.test.js).
     services:
@@ -90,6 +91,9 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/claude/intelligent-curie-jsa86h'
     needs: build
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

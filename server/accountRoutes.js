@@ -26,6 +26,7 @@ import { cleanSource, countryFromHeaders } from "./source.js";
 import { bookingLink, ensureInvoicePdf, invoicesForEmail, ownedInvoice } from "./billing.js";
 import { ONBOARDING_FEE, PAYMENT_SOURCE } from "./pricing.js";
 import { rateLimit } from "./rateLimit.js";
+import { EMAIL_RE } from "../shared/admissions.js";
 
 export const DOCUMENT_CATEGORIES = {
   passport: "Passport",
@@ -41,7 +42,6 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOCUMENTS = 30;
 export const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -117,7 +117,7 @@ async function applicationsForEmail(stripe, email) {
  * @param {(line: string) => void} deps.log
  * @param {object | null} [deps.billing]  seller + mail settings; needed to build an invoice PDF on demand
  * @param {string | null} [deps.bookingUrl]  consultation booking page; only returned for paid applications
- * @param {{ requestCode?: number, verify?: number, upload?: number }} [deps.rateLimits]  per-IP maximums (tests raise them)
+ * @param {{ requestCode?: number, verify?: number, upload?: number, codes?: object }} [deps.rateLimits]  per-IP maximums (tests raise them); `codes` overrides LOGIN_CODE_LIMITS
  */
 export function mountAccountRoutes(
   app,
@@ -166,12 +166,15 @@ export function mountAccountRoutes(
           .status(400)
           .json({ error: "Please enter a valid email address." });
       try {
-        const result = await createLoginCode(db, email);
+        const result = await createLoginCode(db, email, limits.codes);
         if ("retryAfterSeconds" in result) {
           return res
             .status(429)
             .json({
-              error: `Please wait ${result.retryAfterSeconds}s before requesting another code.`,
+              error:
+                result.retryAfterSeconds > 90
+                  ? `Too many codes requested. Please try again in ${Math.ceil(result.retryAfterSeconds / 60)} minutes.`
+                  : `Please wait ${result.retryAfterSeconds}s before requesting another code.`,
               retryAfterSeconds: result.retryAfterSeconds,
             });
         }
@@ -372,7 +375,7 @@ export function mountAccountRoutes(
     express.raw({ type: () => true, limit: MAX_FILE_BYTES }),
     safe(async (req, res) => {
       const category = String(req.query.category || "");
-      if (!DOCUMENT_CATEGORIES[category])
+      if (!Object.hasOwn(DOCUMENT_CATEGORIES, category))
         return res
           .status(400)
           .json({ error: "Please choose what kind of document this is." });

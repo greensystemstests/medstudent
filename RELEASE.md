@@ -20,7 +20,7 @@ Service: `studybg-api` (`srv-daqf8597lnhs73cq11p0`), workspace Green1. The servi
 - Configure Stripe secret/publishable keys in matching test/live mode and `STRIPE_WEBHOOK_SECRET` for `/api/stripe/webhook`.
 - Configure verified Resend sender credentials, `RESEND_API_KEY`, `INVOICE_FROM_EMAIL`, and the intended `SALE_NOTIFICATION_EMAIL`.
 - Complete `COMPANY_LEGAL_NAME`, `COMPANY_EIK`, `COMPANY_ADDRESS`, `COMPANY_CITY`, appropriate `COMPANY_VAT_NUMBER`, and monitored `SUPPORT_EMAIL`. Match the website identity and invoice identity.
-- Set `STAFF_EMAILS` to the explicitly authorized reviewers. Empty denies staff access. Reviewers sign in normally, then use `/#/review`.
+- Set `STAFF_EMAILS` to the explicitly authorized reviewers. Empty denies staff access, and production ignores it unless `ALLOW_STAFF_WITHOUT_2FA=true` (use the admin dashboard instead). Reviewers sign in normally, then use `/#/review`.
 - Reconcile any historical Redis/manual invoice numbers and set `INVOICE_START_NUMBER` before the new counter is first initialized. Existing Stripe-only applications remain visible through legacy lookup but do not gain missing historical form data.
 - Leave `CHECKOUT_ENABLED=false` and `LEGAL_APPROVED=false` until the above is ready. Setting these to true is an operator release decision, not something this patch has approved.
 

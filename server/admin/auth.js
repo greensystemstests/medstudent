@@ -21,6 +21,7 @@ import {
   normalizeEmail,
   openTotpSecret,
   publicAdmin,
+  recoveryHash,
   sealTotpSecret,
 } from "./store.js";
 import { anyAdminSession, requireAdmin } from "./middleware.js";
@@ -33,7 +34,13 @@ const GENERIC_CODE_ERROR = "That code didn't work. Check the email, or request a
  *  2. a 6-digit code from an authenticator app such as Google Authenticator (proves the device).
  * The first time, step 2 is the app's enrolment: scan a QR code, confirm one code, keep the recovery codes.
  */
-export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rateLimits = {}, monitor = null }) {
+export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rateLimits = {}, monitor = null, minAnswerMs = 0 }) {
+  // Sending an email takes time and doing nothing doesn't. Every answer takes at least this long, so the
+  // speed of the reply doesn't reveal whether an address belongs to an admin.
+  const settle = async (started) => {
+    const left = started + minAnswerMs - Date.now();
+    if (left > 0) await new Promise((r) => setTimeout(r, left));
+  };
   const limit = rateLimit({ windowMs: 60_000, max: rateLimits.adminAuth ?? 20 });
   const full = requireAdmin(db);
 
@@ -43,12 +50,18 @@ export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rat
     safe(async (req, res) => {
       const email = normalizeEmail(req.body?.email);
       if (!EMAIL_RE.test(email)) throw httpError(400, "Enter a valid email address.");
+      const started = Date.now();
+      const sent = async () => {
+        await settle(started);
+        res.json({ sent: true });
+      };
       const admin = await adminByEmail(db, email);
       // Same answer for everyone, so this can't be used to find out which emails are admins.
-      if (!admin || admin.status !== "active") return res.json({ sent: true });
+      if (!admin || admin.status !== "active") return sent();
       if (!deliverAdminCode) throw httpError(503, "Email sign-in isn't set up yet.");
-      const issued = await createLoginCode(db, adminCodeKey(email));
-      if (issued.retryAfterSeconds) return res.json({ sent: true });
+      // Only real admins get this far, so the site-wide cap (which strangers could use up) doesn't apply.
+      const issued = await createLoginCode(db, adminCodeKey(email), { ...rateLimits.codes, sitePerHour: null });
+      if (issued.retryAfterSeconds) return sent();
       try {
         await deliverAdminCode(email, issued.code);
       } catch (error) {
@@ -57,7 +70,7 @@ export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rat
         await db.query("DELETE FROM login_codes WHERE email = $1", [adminCodeKey(email)]);
         throw httpError(502, "We could not send the code right now. Please try again.");
       }
-      res.json({ sent: true });
+      await sent();
     }),
   );
 
@@ -67,12 +80,17 @@ export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rat
     safe(async (req, res) => {
       const email = normalizeEmail(req.body?.email);
       const code = String(req.body?.code || "").trim();
+      const started = Date.now();
+      const refuse = async () => {
+        await settle(started);
+        throw httpError(401, GENERIC_CODE_ERROR);
+      };
       const admin = EMAIL_RE.test(email) ? await adminByEmail(db, email) : null;
-      if (!admin || admin.status !== "active") throw httpError(401, GENERIC_CODE_ERROR);
+      if (!admin || admin.status !== "active") return refuse();
       const checked = await consumeLoginCode(db, adminCodeKey(email), code);
       if (checked.error) {
         await logAdmin(db, admin, "signin_code_failed", null, {}, req);
-        throw httpError(401, GENERIC_CODE_ERROR);
+        return refuse();
       }
       await db.query("DELETE FROM admin_sessions WHERE admin_id = $1 AND stage <> 'full'", [admin.id]);
       const stage = admin.totp_enrolled_at ? "totp" : "enroll";
@@ -128,11 +146,11 @@ export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rat
 
       const recovery = normalizeRecoveryCode(req.body?.recoveryCode);
       if (recovery) {
-        const hash = sha256(recovery);
+        // The second form is how codes were stored before December 2026; those keep working until used.
         const used = await db.query(
-          `UPDATE admin_users SET recovery_hashes = array_remove(recovery_hashes, $2), last_login_at = now()
-           WHERE id = $1 AND $2 = ANY(recovery_hashes) RETURNING id`,
-          [row.id, hash],
+          `UPDATE admin_users SET recovery_hashes = array_remove(array_remove(recovery_hashes, $2), $3), last_login_at = now()
+           WHERE id = $1 AND recovery_hashes && ARRAY[$2, $3]::text[] RETURNING id`,
+          [row.id, recoveryHash(fileKey, recovery), sha256(recovery)],
         );
         if (!used.rows[0]) throw httpError(401, "That recovery code isn't valid.");
         await logAdmin(db, row, "recovery_code_used", null, {}, req);
@@ -194,7 +212,7 @@ export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rat
       const done = await db.query(
         `UPDATE admin_users SET totp_enrolled_at = now(), totp_last_step = $2, recovery_hashes = $3, last_login_at = now()
          WHERE id = $1 AND totp_enrolled_at IS NULL RETURNING id`,
-        [row.id, step, codes.map((c) => sha256(normalizeRecoveryCode(c)))],
+        [row.id, step, codes.map((c) => recoveryHash(fileKey, normalizeRecoveryCode(c)))],
       );
       if (!done.rows[0]) throw httpError(409, "Two-step sign-in is already set up.");
       await logAdmin(db, row, "totp_enrolled", null, {}, req);
@@ -224,7 +242,7 @@ export function mountAdminAuth(router, { db, fileKey, deliverAdminCode, log, rat
       const codes = generateRecoveryCodes();
       await db.query("UPDATE admin_users SET recovery_hashes = $2 WHERE id = $1", [
         row.id,
-        codes.map((c) => sha256(normalizeRecoveryCode(c))),
+        codes.map((c) => recoveryHash(fileKey, normalizeRecoveryCode(c))),
       ]);
       await logAdmin(db, row, "recovery_codes_regenerated", null, {}, req);
       res.json({ recoveryCodes: codes });

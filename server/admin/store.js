@@ -4,7 +4,7 @@ import { sha256 } from "../db.js";
 import { encryptFile, decryptFile } from "../fileCrypto.js";
 import { SUPER_ROLE_KEY, roleCan } from "../../shared/adminPermissions.js";
 
-export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export { EMAIL_RE } from "../../shared/admissions.js";
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const normalizeEmail = (v) => (typeof v === "string" ? v.trim().toLowerCase().slice(0, 200) : "");
 /** Admin sign-in codes share the login_codes table under a key no real email can have (it has a space). */
@@ -69,6 +69,13 @@ export function openTotpSecret(fileKey, row) {
     { userId: row.id, documentId: "totp" },
   ).toString("utf8");
 }
+
+/**
+ * Recovery codes are short enough to be guessed offline from a plain hash, so they are hashed with the file
+ * key: a copy of the database alone is not enough to pass the second step.
+ */
+export const recoveryHash = (fileKey, code) =>
+  `k1:${crypto.createHmac("sha256", fileKey).update(`admin-recovery:${code}`).digest("hex")}`;
 
 // --- sessions ---
 export async function createAdminSession(db, adminId, stage, req) {

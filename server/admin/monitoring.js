@@ -3,7 +3,7 @@ import { requireAdmin } from "./middleware.js";
 import { adminCan, logAdmin } from "./store.js";
 
 const WINDOWS = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
-const windowOf = (v) => WINDOWS[v] ?? WINDOWS["7d"];
+const windowOf = (v) => (typeof v === "string" && Object.hasOwn(WINDOWS, v) ? WINDOWS[v] : WINDOWS["7d"]);
 const FP_RE = /^[0-9a-f]{16}$/;
 
 /** Site and user-flow monitoring: system status, grouped errors, where people get stuck, the funnel. */

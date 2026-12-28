@@ -136,7 +136,7 @@ Admissions sources and validation live in `shared/admissions.js`. Future exam se
 
 ## Release gates and review workflow
 
-See [RELEASE.md](RELEASE.md) for the required release sequence and outstanding operator configuration. `CHECKOUT_ENABLED` and `LEGAL_APPROVED` default to false. Set both only after all prerequisites and matching public policies are verified. `SUPPORT_EMAIL` is required with the approved legal identity. `STAFF_EMAILS` is a comma-separated allowlist; empty denies all staff access.
+See [RELEASE.md](RELEASE.md) for the required release sequence and outstanding operator configuration. `CHECKOUT_ENABLED` and `LEGAL_APPROVED` default to false. Set both only after all prerequisites and matching public policies are verified. `SUPPORT_EMAIL` is required with the approved legal identity. `STAFF_EMAILS` is a comma-separated allowlist; empty denies all staff access. In production it is ignored: the old staff area has no two-step sign-in, so use the admin dashboard (/admin/). `ALLOW_STAFF_WITHOUT_2FA=true` overrides this.
 
 Staff can inspect submitted forms and encrypted documents, set review states and notes, and queue generic notification emails. Student accounts display document status and review notes. Access and decisions are recorded in the staff audit log. Meeting scheduling, automated permit reminders and provider delivery-event ingestion are not implemented.
 

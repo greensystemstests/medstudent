@@ -83,7 +83,13 @@ export function createApp({
     res.set({
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
+      "X-Frame-Options": "DENY",
     });
+    next();
+  });
+  // The API only ever returns data and files, never a page: nothing in an answer may run or be framed.
+  app.use("/api", (_req, res, next) => {
+    res.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
     next();
   });
   app.post(
@@ -242,6 +248,7 @@ export function createApp({
     deliverAdminCode: accounts?.deliverAdminCode || null,
     deliverAdminInvite: accounts?.deliverAdminInvite || null,
     rateLimits: accounts?.rateLimits,
+    minAnswerMs: accounts?.adminMinAnswerMs,
     log,
     monitor,
     // What the admin's Monitoring page shows about the running system (no secrets, only yes/no and modes).
@@ -420,13 +427,14 @@ export function createApp({
     // Each page is pre-rendered to <path>/index.html at build time (scripts/prerender.mjs).
     // HTML is never cached, so a deploy is picked up straight away.
     app.get(/.*/, (req, res) => {
-      const page = path.resolve(root, `.${path.posix.normalize(req.path)}`, "index.html");
+      const clean = path.posix.normalize(req.path); // also turns "//other.site" into "/other.site"
+      const page = path.resolve(root, `.${clean}`, "index.html");
       const inside = page.startsWith(root + path.sep);
       res.setHeader("Cache-Control", "no-cache");
       if (inside && fs.existsSync(page)) {
         if (!req.path.endsWith("/")) {
           const query = req.originalUrl.slice(req.path.length);
-          return res.redirect(301, `${req.path}/${query}`);
+          return res.redirect(301, `${clean}/${query}`);
         }
         return res.sendFile(page);
       }

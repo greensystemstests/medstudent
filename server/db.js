@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import pg from "pg";
 import { migrateAdmin } from "./admin/schema.js";
 import { attachReferral } from "./referrals.js";
+import { RATE_LIMIT_SQL, cleanRateLimits, overLimit } from "./rateLimit.js";
 
 /**
  * Neon's pooled endpoint (host contains "-pooler") runs PgBouncer in transaction mode. Checkout and
@@ -163,6 +164,7 @@ export async function migrate(db) {
       created_at timestamptz NOT NULL DEFAULT now()
     );
   `);
+  await db.query(RATE_LIMIT_SQL);
   await migrateAdmin(db);
 }
 
@@ -179,12 +181,18 @@ const LOGIN_CODE_TTL_MIN = 10;
 const LOGIN_CODE_MAX_ATTEMPTS = 5;
 const LOGIN_CODE_RESEND_SECONDS = 30;
 const SESSION_TTL_DAYS = 30;
+/** Counted in the database, so they hold however many instances of the API are running. */
+export const LOGIN_CODE_LIMITS = { emailPerHour: 10, emailPerDay: 30, sitePerHour: 300 };
 
 /**
- * Creates (or replaces) the one-time sign-in code for an email.
+ * Creates (or replaces) the one-time sign-in code for an email. Each code allows five guesses, so the cap
+ * on codes per address is also what makes guessing hopeless. `sitePerHour` stops the form being used
+ * to send mail to strangers in bulk (null turns it off); it covers only addresses that have never signed in, so nobody can use it
+ * up to lock existing students out.
  * @returns {Promise<{ code: string } | { retryAfterSeconds: number }>}
  */
-export async function createLoginCode(db, email) {
+export async function createLoginCode(db, email, limits = {}) {
+  const { emailPerHour, emailPerDay, sitePerHour } = { ...LOGIN_CODE_LIMITS, ...limits };
   return transaction(db, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       "login:" + email,
@@ -200,6 +208,16 @@ export async function createLoginCode(db, email) {
         ),
       };
     }
+    const newAddressLimit = async () => {
+      if (sitePerHour === null) return 0;
+      const known = await db.query("SELECT 1 FROM users WHERE email = $1", [email]);
+      return known.rows.length ? 0 : overLimit(db, "code-site", "new", sitePerHour, 3600);
+    };
+    const wait =
+      (await overLimit(db, "code-hour", email, emailPerHour, 3600)) ||
+      (await overLimit(db, "code-day", email, emailPerDay, 86_400)) ||
+      (await newAddressLimit());
+    if (wait) return { retryAfterSeconds: wait };
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     await db.query(
       `INSERT INTO login_codes (email, code_hash, attempts, created_at, expires_at)
@@ -270,6 +288,7 @@ export async function verifyLoginCode(db, email, code, meta = {}) {
     await db.query(
       `DELETE FROM login_codes WHERE expires_at < now() - interval '1 day'`,
     );
+    await cleanRateLimits(db);
 
     const { is_new: isNewUser, ...publicUser } = user;
     return { token, user: publicUser, isNewUser };

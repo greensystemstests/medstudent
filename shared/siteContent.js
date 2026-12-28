@@ -107,7 +107,8 @@ export const SITE_CONTENT = [
   ),
 ];
 
-export const CONTENT_BY_KEY = Object.fromEntries(SITE_CONTENT.map((c) => [c.key, c]));
+// No prototype: a request for a key like "constructor" must find nothing.
+export const CONTENT_BY_KEY = Object.assign(Object.create(null), Object.fromEntries(SITE_CONTENT.map((c) => [c.key, c])));
 
 /** Clean what an admin typed: normal line breaks, no control characters, trimmed, and within the limit. */
 export function cleanContentText(def, raw) {

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { transaction } from "../db.js";
 import { safe, httpError } from "../workflow.js";
 import { REF_CODE_RE, cleanRefCode } from "../source.js";
 import { requireAdmin } from "./middleware.js";
@@ -27,7 +28,7 @@ const slugOf = (name) => {
 
 function cleanDestination(v) {
   const d = text(v, 100) || "/";
-  if (!/^\/[A-Za-z0-9\-_/]*$/.test(d)) throw httpError(400, "The landing page must be a path on this site, such as / or /apply/.");
+  if (!/^\/[A-Za-z0-9\-_/]*$/.test(d) || d.startsWith("//")) throw httpError(400, "The landing page must be a path on this site, such as / or /apply/.");
   return d;
 }
 
@@ -68,17 +69,17 @@ export function mountAffiliates(router, { db }) {
   }
 
   /** What each link has brought in. Counts for a period follow the sign-up date; money balances are always for all time. */
-  async function statsByLink(since) {
+  async function statsByLink(since, q = db) {
     const out = new Map();
     const get = (id) => {
       if (!out.has(id))
         out.set(id, { clicks: 0, clicksTotal: 0, signups: 0, started: 0, paid: 0, earnedPeriod: 0, signupsAll: 0, paidAll: 0, earnedAll: 0, adjustments: 0, payouts: 0, owed: 0 });
       return out.get(id);
     };
-    for (const r of (await db.query(`SELECT link_id, coalesce(sum(clicks) FILTER (WHERE day >= $1), 0)::int AS win, coalesce(sum(clicks), 0)::int AS total FROM referral_clicks GROUP BY link_id`, [since])).rows) {
+    for (const r of (await q.query(`SELECT link_id, coalesce(sum(clicks) FILTER (WHERE day >= $1), 0)::int AS win, coalesce(sum(clicks), 0)::int AS total FROM referral_clicks GROUP BY link_id`, [since])).rows) {
       Object.assign(get(r.link_id), { clicks: r.win, clicksTotal: r.total });
     }
-    const users = await db.query(
+    const users = await q.query(
       `WITH pu AS (
          SELECT u.referral_link_id AS link_id, u.created_at, u.referral_commission_cents AS c,
                 count(a.id) > 0 AS started, min(a.paid_at) AS paid_at
@@ -98,7 +99,7 @@ export function mountAffiliates(router, { db }) {
     for (const r of users.rows)
       Object.assign(get(r.link_id), { signups: r.signups, started: r.started, paid: r.paid, earnedPeriod: r.earned_period, signupsAll: r.signups_all, paidAll: r.paid_all, earnedAll: r.earned_all });
     for (const r of (
-      await db.query(
+      await q.query(
         `SELECT link_id, coalesce(sum(amount_cents) FILTER (WHERE kind = 'payout'), 0)::int AS payouts,
                 coalesce(sum(amount_cents) FILTER (WHERE kind = 'adjustment'), 0)::int AS adjustments
          FROM referral_payments GROUP BY link_id`,
@@ -109,8 +110,8 @@ export function mountAffiliates(router, { db }) {
     return get;
   }
 
-  async function owedFor(linkId) {
-    const get = await statsByLink("1970-01-01");
+  async function owedFor(linkId, q) {
+    const get = await statsByLink("1970-01-01", q);
     return get(linkId).owed;
   }
 
@@ -263,13 +264,18 @@ export function mountAffiliates(router, { db }) {
       const amount = euros(req.body?.amountEur);
       const note = text(req.body?.note, 300);
       if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > MAX_MONEY_EUR * 100) throw httpError(400, "Enter an amount.");
-      if (kind === "payout") {
-        if (amount < 0) throw httpError(400, "A payout is a positive amount. Use a correction for anything else.");
-        const owed = await owedFor(row.id);
-        if (amount > owed)
-          throw httpError(409, `Only €${(Math.max(owed, 0) / 100).toFixed(2)} is owed on this link, so a payout of €${(amount / 100).toFixed(2)} is too much. (Use a correction if the earnings need adjusting first.)`);
-      } else if (!note) throw httpError(400, "Add a short note saying what the correction is for.");
-      const { rows } = await db.query("INSERT INTO referral_payments (link_id, kind, amount_cents, note, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id", [row.id, kind, amount, note, req.admin.email]);
+      if (kind === "payout" && amount < 0) throw httpError(400, "A payout is a positive amount. Use a correction for anything else.");
+      if (kind === "adjustment" && !note) throw httpError(400, "Add a short note saying what the correction is for.");
+      // One entry at a time per link, so a double click or two admins at once can't pay the same money out twice.
+      const { rows } = await transaction(db, async (tx) => {
+        await tx.query("SELECT id FROM referral_links WHERE id = $1 FOR UPDATE", [row.id]);
+        if (kind === "payout") {
+          const owed = await owedFor(row.id, tx);
+          if (amount > owed)
+            throw httpError(409, `Only €${(Math.max(owed, 0) / 100).toFixed(2)} is owed on this link, so a payout of €${(amount / 100).toFixed(2)} is too much. (Use a correction if the earnings need adjusting first.)`);
+        }
+        return tx.query("INSERT INTO referral_payments (link_id, kind, amount_cents, note, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id", [row.id, kind, amount, note, req.admin.email]);
+      });
       await logAdmin(db, req.admin, "affiliate_payment", row.code, { kind, amountCents: amount, note }, req);
       res.json({ ok: true, id: Number(rows[0].id) });
     }),

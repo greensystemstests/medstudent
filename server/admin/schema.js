@@ -1,6 +1,7 @@
 // Admin dashboard tables. The same statements live in supabase/migrations/…_admin_dashboard.sql
 // (which also locks the tables away from the public API); keep the two in step.
 import { BUILT_IN_ROLES } from "../../shared/adminPermissions.js";
+import { EMAIL_RE } from "../../shared/admissions.js";
 
 export const ADMIN_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS admin_roles (
@@ -181,16 +182,19 @@ export async function migrateAdmin(db) {
 
 /**
  * Makes sure each listed email is an active super admin (SUPER_ADMIN_EMAILS). This is how the very
- * first admin exists; after that, accounts are created from the Team page.
+ * first admin exists; after that, accounts are created from the Team page. Someone a super admin has since
+ * deleted stays deleted: this runs at every start, and must not quietly hand their access back.
  */
 export async function ensureSuperAdmins(db, emails) {
-  const list = (emails || []).map((e) => String(e).trim().toLowerCase()).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e));
+  const list = (emails || []).map((e) => String(e).trim().toLowerCase()).filter((e) => EMAIL_RE.test(e));
   if (!list.length) return 0;
   await seedAdminRoles(db);
   const { rows } = await db.query("SELECT id FROM admin_roles WHERE key='super_admin'");
   for (const email of list) {
     await db.query(
-      `INSERT INTO admin_users (email, role_id) VALUES ($1,$2) ON CONFLICT (email) DO NOTHING`,
+      `INSERT INTO admin_users (email, role_id)
+       SELECT $1::text, $2::uuid WHERE NOT EXISTS (SELECT 1 FROM admin_audit WHERE action = 'admin_deleted' AND subject = $1::text)
+       ON CONFLICT (email) DO NOTHING`,
       [email, rows[0].id],
     );
   }

@@ -1,6 +1,6 @@
 {
   "imports": {
-    "express": "npm:express@4.21.2",
+    "express": "npm:express@4.22.3",
     "cors": "npm:cors@2.8.6",
     "pg": "npm:pg@8.23.0",
     "stripe": "npm:stripe@22.6.2",

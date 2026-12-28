@@ -153,8 +153,8 @@ export function mountStudents(router, { db, fileKey }) {
     view,
     safe(async (req, res) => {
       const w = whereFor(req.admin, req.query);
-      const pageSize = Math.min(100, Math.max(5, Number(req.query.pageSize) || 25));
-      const page = Math.max(1, Number(req.query.page) || 1);
+      const pageSize = Math.min(100, Math.max(5, Math.trunc(Number(req.query.pageSize)) || 25));
+      const page = Math.min(1_000_000, Math.max(1, Math.trunc(Number(req.query.page)) || 1));
       const order = req.query.sort === "created" ? "a.created_at" : "a.updated_at";
       const total = (await db.query(`SELECT count(*)::int AS n ${FROM} ${w.sql}`, w.params)).rows[0].n;
       const { rows } = await db.query(

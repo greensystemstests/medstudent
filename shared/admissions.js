@@ -81,9 +81,14 @@ export const FORM_DEFAULTS = {
   gdprAgreed: false,
   accuracySigned: false,
 };
+/**
+ * One plain address. Brackets, quotes, commas and the like are refused: mail services read "x<me@site.com>"
+ * as a name plus an address, which would let one mailbox pose as endless different accounts.
+ */
+export const EMAIL_RE =
+  /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]{2,}$/;
 export const validEmail = (email) =>
-  typeof email === "string" &&
-  /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
+  typeof email === "string" && EMAIL_RE.test(email.trim());
 export const sofiaToday = (now = new Date()) =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/Sofia",

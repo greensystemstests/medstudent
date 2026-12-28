@@ -18,13 +18,8 @@ import { processOutbox } from "./billing.js";
 import { sendAdminCodeEmail, sendAdminInviteEmail, sendLoginCodeEmail } from "./mail.js";
 import { ensureSuperAdmins } from "./admin/schema.js";
 
-const DEFAULT_ORIGINS = [
-  "https://studybg.ac",
-  "https://www.studybg.ac",
-  "https://greensystemstests.github.io",
-  "http://localhost:3000",
-  "http://127.0.0.1:3000",
-];
+const SITE_ORIGINS = ["https://studybg.ac", "https://www.studybg.ac", "https://greensystemstests.github.io"];
+const LOCAL_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"];
 
 /**
  * @param {Record<string, string | undefined>} env
@@ -33,6 +28,7 @@ const DEFAULT_ORIGINS = [
 export async function buildFromEnv(env = process.env, options = {}) {
   const { runMigrations = true, staticDir, runtime = "node", waitUntil } = options;
   const val = (key) => env[key]?.trim() || undefined;
+  const production = runtime === "edge" || env.NODE_ENV === "production" || Boolean(env.RENDER);
 
   const secretKey = val("STRIPE_SECRET_KEY");
   const publishableKey = val("STRIPE_PUBLISHABLE_KEY");
@@ -84,6 +80,12 @@ export async function buildFromEnv(env = process.env, options = {}) {
   const deliverAdminInvite = resend
     ? (details) => sendAdminInviteEmail(resend, { from: fromEmail, replyTo: supportEmail, to: details.email, ...details, siteUrl })
     : null;
+  // The first staff area opens every student's file with only an emailed code. The admin dashboard (two-step
+  // sign-in, roles, audit log) replaced it, so in production it stays shut unless someone insists.
+  const staffList = (env.STAFF_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const staffEmails = production && env.ALLOW_STAFF_WITHOUT_2FA !== "true" ? [] : staffList;
+  if (staffList.length && !staffEmails.length)
+    console.warn("STAFF_EMAILS is ignored: the old staff area has no two-step sign-in. Use the admin dashboard (/admin/).");
   // The very first admin(s): SUPER_ADMIN_EMAILS. Everyone after that is created from the Team page.
   const superAdminEmails = (env.SUPER_ADMIN_EMAILS || "").split(",");
   if (db && fileKey && superAdminEmails.some((e) => e.trim())) {
@@ -119,7 +121,7 @@ export async function buildFromEnv(env = process.env, options = {}) {
   const app = createApp({
     stripe,
     billing,
-    accounts: { db, fileKey, deliverCode, deliverAdminCode, deliverAdminInvite },
+    accounts: { db, fileKey, deliverCode, deliverAdminCode, deliverAdminInvite, adminMinAnswerMs: production ? 1200 : 0 },
     config: {
       publishableKey,
       flags: async () => {
@@ -131,12 +133,12 @@ export async function buildFromEnv(env = process.env, options = {}) {
       bookingUrl,
       siteUrl,
       stripeMode: !stripe || !publishableKey ? "none" : secretKey.includes("_live_") ? "live" : "test",
-      staffEmails: (env.STAFF_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean),
+      staffEmails,
       buildSha: env.BUILD_SHA || env.RENDER_GIT_COMMIT || "local",
       webhookSecret: val("STRIPE_WEBHOOK_SECRET"),
       allowedOrigins: env.ALLOWED_ORIGINS
         ? env.ALLOWED_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean)
-        : DEFAULT_ORIGINS,
+        : [...SITE_ORIGINS, ...(production ? [] : LOCAL_ORIGINS)],
       staticDir,
       // On an edge runtime the isolate can stop after the response: waitUntil keeps it alive until the sweep ends.
       sweep: () => {

@@ -126,7 +126,7 @@ describe("admin sign-in, two-step verification, team and roles", { skip: !DB_URL
         deliverCode: async () => {},
         deliverAdminCode: async (email, code) => codes.set(email, code),
         deliverAdminInvite: async (d) => invites.push(d),
-        rateLimits: { adminAuth: 100000 },
+        rateLimits: { adminAuth: 100000, codes: { emailPerHour: 1000, emailPerDay: 1000, sitePerHour: 1000 } },
       },
       log: () => {},
     });

@@ -76,7 +76,7 @@ describe('accounts API', { skip: !DB_URL && 'TEST_DATABASE_URL not set' }, () =>
         db,
         fileKey,
         deliverCode: async (email, code) => codes.set(email, code),
-        rateLimits: { requestCode: 1000, verify: 1000, upload: 1000 }, // every test request comes from 127.0.0.1
+        rateLimits: { requestCode: 1000, verify: 1000, upload: 1000, codes: { emailPerHour: 1000, emailPerDay: 1000, sitePerHour: 1000 } }, // every test request comes from 127.0.0.1
       },
       log: () => {},
     });

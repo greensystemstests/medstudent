@@ -123,7 +123,7 @@ describe("security: with a database", { skip: !DB_URL && "TEST_DATABASE_URL not 
   });
   beforeEach(async () => {
     mails.length = 0;
-    for (const t of ["referral_payments", "referral_links", "error_events", "admin_audit", "admin_sessions", "admin_users", "documents", "applications", "sessions", "users", "login_codes", "rate_limits"])
+    for (const t of ["referral_payments", "referral_links", "error_events", "admin_audit", "admin_sessions", "admin_users", "email_outbox", "activity", "documents", "application_consents", "applications", "sessions", "users", "login_codes", "rate_limits"])
       await db.query(`DELETE FROM ${t}`);
     boss = await createAdminSession(db, await addAdmin("boss@example.com"), "full", null);
   });

@@ -1,7 +1,9 @@
 // Connection-setup tests. No database needed: pg.Pool connects lazily.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assertDirectConnection, connectDb } from './db.js';
+import crypto from 'node:crypto';
+import { assertDirectConnection, connectDb, tlsOptions } from './db.js';
+import { decryptFile, encryptFile } from './fileCrypto.js';
 
 const DIRECT = 'postgresql://u:p@ep-cool-123456.eu-central-1.aws.neon.tech/studybg?sslmode=require';
 const POOLED = 'postgresql://u:p@ep-cool-123456-pooler.eu-central-1.aws.neon.tech/studybg?sslmode=require';
@@ -44,4 +46,23 @@ test('Neon connections use TLS even if sslmode is missing from the URL', async (
   } finally {
     await pool.end();
   }
+});
+
+test("the database's certificate is checked on Neon, and elsewhere once its CA is configured", () => {
+  assert.equal(tlsOptions(DIRECT, '').rejectUnauthorized, true);
+  assert.equal(tlsOptions('postgres://u:p@localhost:5432/studybg_test', ''), false);
+  const supabase = 'postgres://u:p@db.abc.supabase.co:5432/postgres';
+  assert.deepEqual(tlsOptions(supabase, 'PEM\\nDATA'), { ca: 'PEM\nDATA', rejectUnauthorized: true });
+  // Without the CA these providers' certificates cannot be verified; the connection stays encrypted.
+  assert.equal(tlsOptions(supabase, '').rejectUnauthorized, false);
+  // A look-alike host is not Neon.
+  assert.equal(tlsOptions('postgres://u:p@x.neon.tech.evil.com/db?sslmode=require', '').rejectUnauthorized, false);
+});
+
+test('a stored file with a shortened authentication tag is refused', () => {
+  const key = crypto.randomBytes(32);
+  const ids = { userId: 'u', documentId: 'd' };
+  const box = encryptFile(key, Buffer.from('hello'), ids);
+  assert.equal(decryptFile(key, box, ids).toString(), 'hello');
+  assert.throws(() => decryptFile(key, { ...box, authTag: box.authTag.subarray(0, 4) }, ids));
 });

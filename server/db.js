@@ -27,18 +27,29 @@ export function assertDirectConnection(url) {
 }
 
 /**
+ * TLS settings for a hosted database. Neon's certificates are publicly trusted, so they are always
+ * checked: without that, anyone on the network path could pose as the database and read the
+ * credentials. Supabase and Render sign with their own CA; set DATABASE_CA_CERT to that
+ * certificate (PEM) to have it checked there too.
+ */
+export function tlsOptions(url, ca = process.env.DATABASE_CA_CERT) {
+  // Hosted Postgres (Supabase, Neon, Render) requires TLS; local and Render-internal connections don't.
+  if (!/sslmode=require|\.render\.com|\.neon\.tech|\.supabase\.(co|com)/.test(url)) return false;
+  if (ca) return { ca: ca.replace(/\\n/g, "\n"), rejectUnauthorized: true };
+  return { rejectUnauthorized: /\.neon\.tech(?=[:/?]|$)/.test(url) };
+}
+
+/**
  * @param {string | undefined} url  DATABASE_URL (Neon or Render Postgres). null when unset, so the API
  *   still runs (payments work) and account features answer 503 until it's configured.
  */
 export function connectDb(url) {
   if (!url) return null;
   assertDirectConnection(url);
-  // Hosted Postgres (Supabase, Neon, Render) requires TLS; local and Render-internal connections don't.
-  const needsTls = /sslmode=require|\.render\.com|\.neon\.tech|\.supabase\.(co|com)/.test(url);
   const pool = new pg.Pool({
     connectionString: url,
     max: 4,
-    ssl: needsTls ? { rejectUnauthorized: false } : false,
+    ssl: tlsOptions(url),
   });
   // Managed Postgres drops idle connections (Neon suspends idle compute; providers restart for
   // maintenance). Without a listener node-postgres rethrows that as an uncaught exception and the

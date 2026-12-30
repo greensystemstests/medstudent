@@ -4,6 +4,9 @@ import { Buffer } from 'node:buffer';
 // Recorded with every document, so a future key rotation can tell which key encrypted what.
 export const KEY_ID = 'v1';
 
+// Fixed tag length: without it Node also accepts truncated tags, which are easier to forge.
+const GCM = { authTagLength: 16 };
+
 /**
  * Derives the 256-bit AES key from FILE_ENCRYPTION_KEY. Any long random string works (e.g. the
  * value Render's "Generate" button produces). Losing or changing it makes every stored file
@@ -21,14 +24,14 @@ export function fileKeyFromEnv(secret) {
  */
 export function encryptFile(key, plaintext, { userId, documentId }) {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, GCM);
   cipher.setAAD(Buffer.from(`${userId}:${documentId}`));
   const content = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return { iv, authTag: cipher.getAuthTag(), content };
 }
 
 export function decryptFile(key, { iv, authTag, content }, { userId, documentId }) {
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, GCM);
   decipher.setAAD(Buffer.from(`${userId}:${documentId}`));
   decipher.setAuthTag(authTag);
   return Buffer.concat([decipher.update(content), decipher.final()]);
